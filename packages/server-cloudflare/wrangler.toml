@@ -1,0 +1,14 @@
+#:schema ../../node_modules/wrangler/config-schema.json
+name = "twikoo-cloudflare"
+main = "dist/index.js"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# CI replaces this placeholder with the D1_DATABASE_ID GitHub secret at deploy time.
+[[d1_databases]]
+binding = "DB"
+database_name = "twikoo"
+database_id = "__D1_DATABASE_ID__"
+
+[dev]
+port = 5000
