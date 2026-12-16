@@ -1,0 +1,73 @@
+name: Deploy Twikoo 2.0 to Cloudflare
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# This workflow is a fork-local addition for deploying the official
+# packages/server-cloudflare adapter. It lives in a dedicated file so that
+# syncing the upstream monorepo (twikoojs/twikoo) does not touch upstream files.
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (from packageManager field)
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js (from .nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Ensure D1 database and inject id
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: packages/server-cloudflare
+        run: |
+          DB_ID=$(npx wrangler d1 list --json 2>/dev/null | jq -r '.[] | select(.name == "twikoo") | (.uuid // .id // empty)' | head -n 1)
+          if [ -z "$DB_ID" ]; then
+            CREATE_OUT=$(npx wrangler d1 create twikoo 2>&1)
+            echo "$CREATE_OUT"
+            DB_ID=$(printf '%s' "$CREATE_OUT" | grep -oE 'database_id = "[^"]+"' | head -n 1 | cut -d'"' -f 2)
+            if [ -z "$DB_ID" ]; then
+              DB_ID=$(printf '%s' "$CREATE_OUT" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n 1)
+            fi
+          fi
+          if [ -z "$DB_ID" ]; then
+            echo "::error::Could not determine D1 database id"
+            exit 1
+          fi
+          echo "Using D1 database id: $DB_ID"
+          sed -i "s|__D1_DATABASE_ID__|$DB_ID|g" wrangler.toml
+
+      - name: Apply D1 schema (2.0 tables + 1.x upgrade columns)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: packages/server-cloudflare
+          command: d1 execute twikoo --remote --file=./schema.sql
+
+      - name: Build server-cloudflare adapter (with workspace deps)
+        run: pnpm -r --filter '@twikoojs/cloudflare...' build
+
+      - name: Deploy Worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: packages/server-cloudflare
+          command: deploy --minify
