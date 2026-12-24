@@ -64,6 +64,22 @@ async function parseCommentDoc(ctx: Parameters<EventHandler>[0]): Promise<Commen
   if (comment.mail && !isValidEmail(comment.mail)) {
     throw new Error("邮箱格式不合法");
   }
+  // url/href 拦截可执行脚本或加载攻击者内容的危险协议。不用 http(s) 白名单：
+  // path 允许 post:123 等自定义文章标识（客户端 getUrl 原样透传），白名单会误伤。
+  // URL 解析会规范化大小写与空白，混淆形态同样被拦下
+  for (const field of ["url", "href"] as const) {
+    const raw = toStr(comment[field]);
+    if (!raw) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(raw, "https://url-check.invalid");
+    } catch {
+      throw new Error("页面地址格式不合法");
+    }
+    if (["javascript:", "data:", "vbscript:"].includes(parsed.protocol)) {
+      throw new Error("页面地址协议不合法");
+    }
+  }
   const hashMethod = config.GRAVATAR_CDN === "cravatar.cn" ? md5 : sha256;
   // Markdown 原文同样受正文长度上限约束（与 services/spam.ts 的 LIMIT_LENGTH × 10 同口径），
   // 避免客户端只放大 markdown 字段绕过正文校验、造成存储膨胀
