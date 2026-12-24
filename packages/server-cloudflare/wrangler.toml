@@ -12,3 +12,8 @@ database_id = "__D1_DATABASE_ID__"
 
 [dev]
 port = 5000
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
